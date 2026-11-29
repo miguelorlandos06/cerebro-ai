@@ -1,0 +1,14 @@
+{
+  "name": "cerebro-ai-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Puente entre el runner de GitHub Actions (llama.cpp) y la web Cerebro IA por WebSocket",
+  "main": "bridge.mjs",
+  "scripts": {
+    "start": "node bridge.mjs"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

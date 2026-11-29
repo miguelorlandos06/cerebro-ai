@@ -1,14 +1,29 @@
-# nunca secretos ni bases
+# dependencias
+node_modules/
+
+# build
+.next/
+out/
+build/
+dist/
+
+# bases de datos locales (SQLite de desarrollo)
+/db/
 *.db
-*.db-journal
-*.db-wal
 *.db-shm
-.env
-.env.*
-*.pem
-id_ed25519*
-*.key
-__pycache__/
+*.db-wal
+
+# entorno
+.env*
+!.env.example
+
+# logs
 *.log
-nohup.out
+
+# varios
 .DS_Store
+*.pem
+.vercel
+next-env.d.ts
+*.tsbuildinfo
+coverage/

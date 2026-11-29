@@ -1,0 +1,11 @@
+{
+  "name": "runner-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "bun --hot index.ts"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

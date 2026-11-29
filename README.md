@@ -1,121 +1,106 @@
-# 🧠 Cerebro IA — tu clúster IA dev sobre GitHub Actions + Render
+# 🧠 Cerebro IA — Web de chat con IA sin claves de API
 
-Un agente de programación IA **distribuido y casi gratuito**, montado sobre infraestructura gratuita:
+Versión web de **Cerebro IA**: registro/login, chat con streaming en vivo y
+ajustes para vincular **GitHub** y **Telegram** (la IA puede usar tu cuenta con
+los permisos que tú le des).
+
+**Cero claves de IA**: el modelo (Qwen2.5-Coder 7B en GGUF) se descarga y se
+sirve **dentro del runner de GitHub Actions** con `llama.cpp`, y ese runner se
+conecta a esta web por **WebSocket persistente** para responder los chats.
 
 ```
-   ┌─────────────────┐        ┌──────────────────────┐        ┌─────────────────────┐
-   │   Run VM        │        │    Cerebro (Render)   │        │   Run Agente IA     │
-   │   GitHub        │        │    Go + SQLite        │        │   GitHub            │
-   │   Actions       │        │    ─ el cerebro ─     │        │   Actions           │
-   │                 │        │                      │        │                     │
-   │  ubuntu 24.04   │◀──────▶│  sesiones / chat     │◀──────▶│  FastAPI + LLM      │
-   │  upterm SSH     │ hooks  │  streaming SSE       │  SSE   │  Cloudflare Tunnel  │
-   │  (relay         │        │  dashboard web        │        │  ejecuta comandos   │
-   │   upterm.dev)   │        └──────────┬───────────┘        │  en la VM vía SSH   │
-   └─────────────────┘                   │                    └─────────────────────┘
-                          ▲              │                    ▲
-                          │   ┌──────────┴───────────┐        │
-                          └───┤   cliente.py (Termux)  ├───────┘
-                              └──────────────────────┘
+Navegador ──HTTPS/WSS──► Web (Next.js 16 + Prisma/SQLite + motor socket.io)
+                          ▲   Deploy: Render (Docker, render.yaml)
+                          │
+                          │ WebSocket persistente (RUNNER_TOKEN) + streaming de tokens
+                          │
+Runner GitHub Actions ────┘   .github/workflows/ai.yml
+   · llama-server (llama.cpp) en 127.0.0.1:8080
+   · ai-bridge/bridge.mjs conecta y atiende los jobs
+   · Modelo: Qwen2.5-Coder-7B-Instruct Q4_K_M (~4.7 GB)
+   · Runner: 15 GB RAM / 4 CPU / 87 GB disco
 ```
 
-## Flujo completo
+## Estructura del repositorio
 
-1. **`cliente.py start`** dispara dos workflows de GitHub Actions:
-   - **Run VM**: arranca una sesión [upterm](https://upterm.dev) en un runner de GitHub, genera una clave SSH efímera y **sube automáticamente el comando SSH al cerebro** (Render).
-   - **Run IA**: arranca el agente (FastAPI + LLM con herramientas), lo expone a internet con **Cloudflare Tunnel** y **envía automáticamente la URL al cerebro**.
-2. **`cliente.py chat`** crea una sesión en la base SQLite del cerebro y chateas en streaming.
-3. Cada mensaje va del cliente → **cerebro** → **agente IA**. Si la IA necesita ejecutar comandos, lo hace por **SSH en la VM** (upterm) y ves la salida en tu terminal.
-4. Todo el streaming (texto, comandos, salidas) se reenvía en vivo por SSE.
-
-## Componentes
-
-| Carpeta | Qué es |
+| Ruta | Qué es |
 |---|---|
-| `render-server/` | **El cerebro**: servidor Go (SQLite, hooks, chat, streaming SSE, dashboard web) para Render |
-| `ai-run/` | **El agente IA**: FastAPI con bucle de herramientas (`run_command` por SSH) + arranque del túnel Cloudflare |
-| `vm-run/` | Scripts de la VM: instalación de herramientas, sesión upterm, keep-alive |
-| `.github/workflows/` | `vm.yml` y `ai.yml`: los dos runs de GitHub Actions |
-| `cliente/cliente.py` | Cliente de terminal (Termux-friendly, solo librería estándar) |
+| `src/` | Web Next.js 16 (login, chat, ajustes, API routes, motor cliente socket.io) |
+| `prisma/` | Esquema Prisma: usuarios, chats, mensajes, jobs e integraciones |
+| `mini-services/chat-engine/` | Motor socket.io (cola de jobs, watchdog, streaming) |
+| `mini-services/runner-simulator/` | Simulador local del runner para desarrollar sin el modelo |
+| `prod-server.ts` | Servidor único de producción: Next + motor en un proceso/puerto |
+| `Dockerfile` / `render.yaml` | Imagen Bun y blueprint de Render (disco para SQLite) |
+| `ai-bridge/` | Puente WebSocket que corre en el runner junto a llama-server |
+| `.github/workflows/ai.yml` | Workflow que descarga llama.cpp + modelo y conecta el puente |
 
-## Puesta en marcha
+## 1) Desplegar la web en Render
 
-### 1. Deploy del cerebro en Render
+1. En [render.com](https://render.com): **New → Blueprint** → selecciona este
+   repositorio (Render lee `render.yaml`).
+2. Rellena las variables que Render te pide al crear el Blueprint:
+   - `RUNNER_TOKEN` → pega el valor del secret `CEREBRO_RUNNER_TOKEN` de GitHub
+     (mismo valor en ambos lados).
+   - `APP_URL` → la URL pública del servicio (`https://cerebro-ia-web.onrender.com`).
+   - `GITHUB_CLIENT_ID/SECRET` y `TELEGRAM_BOT_NAME` son opcionales (OAuth /
+     widget de Telegram).
+3. Render construye la imagen Docker, monta el disco `/data` (SQLite
+   persistente) y expone la web.
 
-> Botón rápido: usa el `render.yaml` incluido (Generate values para los tokens).
+> **Plan gratuito de Render**: los discos persistentes requieren plan de pago.
+> En el plan free, edita `render.yaml`: quita el bloque `disk` y cambia
+> `DATABASE_URL` a `file:/tmp/cerebro.db` y `DB_PATH` a `/tmp/cerebro.db`
+> (datos efímeros en cada deploy) — o pasa `dockerfilePath` a un Dockerfile
+> propio con otra base de datos.
 
-- Crea un **Web Service** en [render.com](https://render.com) desde este repo (o el ZIP): runtime **Docker**, plan **free**.
-- Variables de entorno:
-  - `HOOK_TOKEN` — token compartido con los runs (genéralo: `openssl rand -hex 24`)
-  - `CLIENT_TOKEN` — token para `cliente.py` y el dashboard
-  - `DATABASE_PATH` — `/data/cerebro.db` (con disco; sin disco se usa disco efímero)
-- El dashboard queda en `https://TU-SERVICIO.onrender.com/`
+## 2) Conectar la IA (GitHub Actions)
 
-### 2. Secrets del repo (arranca todo desde el móvil)
+1. En el repo → **Settings → Secrets and variables → Actions**, crea:
+   - `CEREBRO_WEB_URL` → la URL pública de Render.
+   - `CEREBRO_RUNNER_TOKEN` → el mismo valor que `RUNNER_TOKEN` en Render.
+2. Pestaña **Actions** → workflow **IA** → *Run workflow* (o espera su
+   programación: cada 2 h entre 8:00 y 22:00 UTC).
+3. El run descarga el binario de `llama.cpp` y el modelo Q4_K_M, arranca
+   `llama-server` en local y conecta el puente hasta el fin del run (máx. ~6 h).
+4. En la web aparecerá **«IA en línea · Qwen2.5-Coder 7B Q4_K_M · llama.cpp»**
+   y los chats responderán con streaming real del modelo.
+
+> El workflow usa `concurrency` con `cancel-in-progress`: un run nuevo sustituye
+> al anterior; el motor detecta el corte y avisa al usuario en el chat.
+
+## 3) Integraciones
+
+- **GitHub**: Ajustes → GitHub → pega un Personal Access Token (o usa OAuth si
+  configuraste `GITHUB_CLIENT_ID/SECRET`). El token se valida contra
+  `api.github.com`, se guarda cifrado y, según los alcances (leer / escribir /
+  control total) y el interruptor «Permitir que la IA use mi cuenta», viaja
+  dentro del job al runner para que el agente actúe en tu nombre.
+- **Telegram**: pega el token del bot de @BotFather (se valida con `getMe`) y,
+  opcionalmente, tu `chat_id`. El widget oficial de Login se activa con
+  `TELEGRAM_BOT_NAME` (autoriza el dominio de la web con /setdomain).
+
+## 4) Desarrollo local
 
 ```bash
-python cliente.py setup-secrets
-# RENDER_URL   = https://TU-SERVICIO.onrender.com
-# HOOK_TOKEN   = el mismo de Render
-# LLM_API_KEY  = tu key (OpenRouter/OpenAI/Groq/DeepSeek...)
-# LLM_BASE_URL = https://openrouter.ai/api/v1   (u otro compatible OpenAI)
-# LLM_MODEL    = deepseek/deepseek-chat-v3-0324:free
+bun install
+cp .env.example .env          # rellena AUTH_SECRET, ENCRYPTION_KEY, RUNNER_TOKEN
+bunx prisma db push           # crea el SQLite local
+bun run dev                   # web en :3000
 ```
 
-### 3. Cliente en Termux
-
-```bash
-pkg install python git
-git clone https://github.com/miguelorlandos06/cerebro-ai && cd cerebro-ai/cliente
-python cliente.py config --server https://TU-SERVICIO.onrender.com \
-       --client-token TU_CLIENT_TOKEN --github-token TU_TOKEN_GH
-python cliente.py start        # arranca VM + IA y abre el chat 🚀
-```
-
-Comandos del cliente:
-
-| Comando | Qué hace |
-|---|---|
-| `start [--min 90] [--model X]` | dispara los runs, espera a que estén listos y abre el chat |
-| `chat [--nuevo]` | chat (resume el último) |
-| `status` | estado de VM y agente IA |
-| `ssh [--conectar]` | comando SSH para entrar tú a la VM (o conecta directo) |
-| `stop` | cancela los runs y apaga el clúster |
-| `sesiones` | lista los chats guardados |
-| `setup-secrets` | configura los secrets del repo desde el móvil |
-
-### 4. (Opcional) Entrar tú mismo a la VM
-
-```bash
-python cliente.py ssh --conectar
-```
+El motor (3003) y el simulador de runner se lanzan como hijos del dev server
+vía `src/instrumentation.ts`; el simulador responde con el mismo protocolo del
+puente real, así que toda la UI es probable sin descargar el modelo.
+Desactívalo con `CEREBRO_SIMULATOR=0` si vas a conectar el workflow real.
 
 ## Seguridad
 
-- La sesión upterm usa **clave efímera por run** (`--authorized-keys`): solo quien tenga la clave privada (el cerebro, y tú vía `cliente.py ssh`) puede entrar. El comando SSH que aparece en logs públicos es inútil sin la clave.
-- La clave privada viaja **solo** por HTTPS protegida con `HOOK_TOKEN` (run → cerebro) y del cerebro al agente por el túnel Cloudflare (TLS).
-- `CLIENT_TOKEN` protege la API del cerebro; `HOOK_TOKEN` protege los hooks.
-- Si cierras la sesión SSH de Termux y vuelves a entrar, ejecuta `tmux` dentro para tener sesión persistente.
+- Contraseñas con scrypt; sesiones en cookie `httpOnly` firmada HMAC-SHA256.
+- Tokens de GitHub/Telegram cifrados en reposo con AES-256-GCM.
+- Solo se envían al runner autenticado y solo si el usuario lo autorizó.
+- El modelo nunca se expone: la web inicia las conexiones salientes y entre
+  navegador y web todo va por HTTPS/WSS.
 
-## Coste
+## Licencia
 
-| Pieza | Plan |
-|---|---|
-| GitHub Actions (repo **público**) | gratis e ilimitado (VM y agente corren aquí) |
-| Render (cerebro) | free |
-| upterm relay + Cloudflare Tunnel | gratis |
-
-La única pieza de pago potencial es la API del LLM (hay modelos gratuitos en OpenRouter).
-
-## Límites conocidos
-
-- Los jobs de GitHub Actions duran máx. **6 h** (`--min` hasta 330 por seguridad).
-- El free de Render reinicia el servicio periódicamente: sin disco montado, la SQLite se reinicia (los chats viejos se pierden). Con un disco de 1 GB ($7/mes plan starter) queda persistente.
-- El quick tunnel de Cloudflare cambia de URL en cada arranque; el agente la re-registra automáticamente en el cerebro.
-
-## Desarrollo
-
-```bash
-# tests del cerebro (Go)
-cd render-server && go test ./...
-```
+Ver [LICENSE](LICENSE).

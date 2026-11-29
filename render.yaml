@@ -1,0 +1,46 @@
+# Cerebro IA — despliegue en Render (Blueprint)
+#
+# Uso: en render.com → New → Blueprint → selecciona este repositorio.
+# Render crea el servicio web Docker con disco persistente para el SQLite.
+#
+# Nota: los discos persistentes requieren plan de pago (starter). En el plan
+# gratuito: cambia DATABASE_URL a file:/tmp/cerebro.db, DB_PATH a /tmp/cerebro.db
+# y elimina el bloque "disk" (los datos serán efímeros).
+
+databases: []
+
+services:
+  - type: web
+    name: cerebro-ia-web
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    branch: main
+    healthCheckPath: /api/config
+    autoDeploy: true
+    disk:
+      name: cerebro-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DATABASE_URL
+        value: file:/data/cerebro.db
+      - key: DB_PATH
+        value: /data/cerebro.db
+      - key: AUTH_SECRET
+        generateValue: true # firma las cookies de sesión
+      - key: ENCRYPTION_KEY
+        generateValue: true # cifra los tokens GitHub/Telegram en reposo
+      - key: RUNNER_TOKEN
+        sync: false # pega el MISMO valor del secret CEREBRO_RUNNER_TOKEN de GitHub
+      - key: SOCKET_PATH
+        value: /socket-io
+      - key: APP_URL
+        sync: false # https://cerebro-ia-web.onrender.com (para el OAuth de GitHub)
+      # Opcionales (botón OAuth de GitHub / widget de Login de Telegram):
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: TELEGRAM_BOT_NAME
+        sync: false
