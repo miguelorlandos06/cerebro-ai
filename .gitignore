@@ -1,0 +1,14 @@
+# nunca secretos ni bases
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.env
+.env.*
+*.pem
+id_ed25519*
+*.key
+__pycache__/
+*.log
+nohup.out
+.DS_Store

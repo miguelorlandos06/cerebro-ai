@@ -1,0 +1,61 @@
+name: IA
+
+# Run del agente IA: servidor FastAPI + túnel Cloudflare que se registra
+# solo en el cerebro (Render). Recibe los chats y ejecuta comandos en la VM.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Duración en minutos (máx 330)"
+        required: false
+        default: "90"
+      model:
+        description: "Modelo LLM para esta sesión (opcional, p.ej. openai/gpt-4o-mini)"
+        required: false
+        default: ""
+
+concurrency:
+  group: ai-run
+  cancel-in-progress: false
+
+jobs:
+  agente:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ai-run/requirements.txt
+
+      - name: Instalar dependencias
+        run: pip install -r ai-run/requirements.txt
+
+      - name: Arrancar agente + túnel Cloudflare y registrar en el cerebro
+        env:
+          RENDER_URL: ${{ secrets.RENDER_URL }}
+          HOOK_TOKEN: ${{ secrets.HOOK_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ inputs.model || secrets.LLM_MODEL }}
+          AGENT_PORT: "8000"
+        run: bash ai-run/start_agent.sh
+
+      - name: Mantener el agente vivo
+        env:
+          RENDER_URL: ${{ secrets.RENDER_URL }}
+          HOOK_TOKEN: ${{ secrets.HOOK_TOKEN }}
+        run: bash vm-run/keep_alive.sh ai "${{ inputs.minutes }}" "http://127.0.0.1:8000/health"
+
+      - name: Avisar caída al cerebro
+        if: always()
+        env:
+          RENDER_URL: ${{ secrets.RENDER_URL }}
+          HOOK_TOKEN: ${{ secrets.HOOK_TOKEN }}
+        run: |
+          curl -s -m 20 -X POST "$RENDER_URL/api/v1/hooks/ai" \
+            -H "Content-Type: application/json" -H "X-Hook-Token: $HOOK_TOKEN" \
+            -d '{"event":"down"}' || true
