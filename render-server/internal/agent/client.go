@@ -125,7 +125,16 @@ func (c *Client) Run(ctx context.Context, req Request, onEvent func(StreamEvent)
                                 if onEvent != nil {
                                         onEvent(se)
                                 }
-                                if se.Type == "done" || se.Type == "error" {
+                                if se.Type == "error" {
+                                        // el error del agente (p.ej. LLM caído) debe llegar al
+                                        // usuario: se devuelve para que se publique done+error.
+                                        msg := se.Message
+                                        if msg == "" {
+                                                msg = "error del agente IA"
+                                        }
+                                        return final.String(), errors.New(msg)
+                                }
+                                if se.Type == "done" {
                                         return final.String(), nil
                                 }
                         }
